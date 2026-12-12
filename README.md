@@ -26,8 +26,7 @@ Output: `build/Nessie.ayplug/` plus the local build's SHA-256 pin.
 Use the matching desktop host's `ay-studio` with an absolute trusted
 directory and expected binary hash. For complete host and demo commands,
 see `native/README.md` in that checkout. Do not load unknown native code.
-The panel is rendered by the optional Qt host from the bundled faceplate
-and live parameters. The slot is a **channel preset picker**, not a ROM slot.
+The Qt editor’s slot is a **channel preset picker**, not a ROM slot.
 
 | MIDI | Button | Cartridge | What plays |
 |---|---|---|---|
@@ -80,19 +79,10 @@ reader. Rate 16 inherits the bit-rate setting above.*
   MMC5 or other cartridge expansion audio. The analogue stage is a model,
   not a particular unit's measured transfer curve.
 
-See [build the Blender
-scene](art/README.md), [the APU code](src/apu.hpp) and [NESdev's APU
+See [the APU code](src/apu.hpp) and [NESdev's APU
 reference](https://www.nesdev.org/wiki/APU). The upstream comparison and
 license notes are in the host's `native/RESEARCH.md`. Not affiliated with
 any console manufacturer.
-
-## Cabinet study
-
-![Nessie three-dimensional cabinet model rendered in Blender](docs/images/nessie-blender.webp)
-
-*Blender 4.3.2 / Cycles studio render, not an application screenshot.
-The [model generator](art/README.md) also makes the faceplate used by
-the live controls above.*
 
 ## License map
 
@@ -102,10 +92,10 @@ everything shipped together. The full texts are in [LICENSES](LICENSES/).
 | Material | Terms |
 |---|---|
 | Original `src/`, `tests/` and `CMakeLists.txt`, including the built-in patch definitions and sample-generation routines | AGPL-3.0-only |
-| Original `art/` scripts, mesh design, `docs/images/` and generated `Resources/chassis.jpg`, including earlier supplied Blender scenes and renders | GPL-3.0-only |
+| Artwork and screenshots in `docs/images/` and `Resources/chassis.jpg` | GPL-3.0-only |
 | Original README and other first-party documentation | GPL-3.0-only |
 | Ayaori host, `native/include/ayplug.h` and `aychip.hpp`, build helpers, test helpers, Qt editor and `host/demo.cpp` in the separate SDK | GPL-3.0-only, including the parts compiled into this module |
-| Noto Sans Display 2.003 Bold and Bold Italic used for artwork, copyright 2015 Google Inc. | SIL OFL-1.1. No font files embedded or distributed. |
+| Noto Sans Display 2.003 Bold and Bold Italic, copyright 2015 Google Inc. | SIL OFL-1.1. No font files embedded or distributed. |
 
 Factory patch code is part of the instrument. A saved `.aypreset` is a data
 snapshot, not a copy of the synth executable. The license does not by itself
