@@ -1,0 +1,18 @@
+# SPDX-License-Identifier: AGPL-3.0-only
+cmake_minimum_required(VERSION 3.20)
+project(Nessie VERSION 0.1.0 LANGUAGES C CXX)
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(AYAORI_SDK "${CMAKE_CURRENT_SOURCE_DIR}/../ayaori-native-sdk/native" CACHE PATH "Ayaori native SDK")
+if(NOT EXISTS "${AYAORI_SDK}/include/ayplug.h")
+  message(FATAL_ERROR "Pass -DAYAORI_SDK=/path/to/ayaori/native on experiment/native-plugin-sdk")
+endif()
+include("${AYAORI_SDK}/Package.cmake")
+add_library(Nessie MODULE src/plugin.cpp)
+
+ay_package(Nessie)
+enable_testing()
+ay_check(Nessie tonal)
+ay_check(Nessie rhythm)
+ay_check(Nessie region)
