@@ -145,4 +145,43 @@ class Distribution(unittest.TestCase):
         with patch.object(r,'api',api),patch.object(r,'gh',side_effect=gh) as call:
             with self.assertRaises(ValueError):r.publish('Nyan33/ayaori-nessie','v1.0.0',COMMIT,[])
         self.assertFalse(any(c.args[:1]==('release',) for c in call.call_args_list))
+    def recovery_fixture(self,change=None):
+        repo='Nyan33/ayaori-nessie';commit,run=r.RECOVERY[repo];current='d'*40
+        main={'object':{'type':'commit','sha':current}}
+        tag={'object':{'type':'commit','sha':commit}}
+        original={'head_sha':commit,'head_branch':'v1.0.0','event':'push','status':'completed','path':'.github/workflows/build.yml'}
+        jobs={'jobs':[{'name':t,'status':'completed','conclusion':'success'} for t in r.TARGETS]}
+        if change:change(main,tag,original,jobs)
+        def api(path):
+            if '/git/ref/heads/' in path:return main
+            if '/git/ref/tags/' in path:return tag
+            if '/jobs?' in path:return jobs
+            return original
+        env={'GITHUB_ACTIONS':'true','GITHUB_EVENT_NAME':'push','GITHUB_REF':'refs/heads/release-recovery/v1.0.0','GITHUB_SHA':current}
+        with patch.dict(r.os.environ,env,clear=False),patch.object(r,'api',api),patch.object(r.subprocess,'check_output',return_value=current.encode()):
+            return r.check_recovery(repo)
+    def test_pinned_recovery_allows_only_green_original_builds(self):
+        self.assertEqual(self.recovery_fixture(),r.RECOVERY['Nyan33/ayaori-nessie'])
+    def test_recovery_rejects_moved_main(self):
+        with self.assertRaises(ValueError):self.recovery_fixture(lambda m,t,o,j:m['object'].update(sha='e'*40))
+    def test_recovery_rejects_moved_tag(self):
+        with self.assertRaises(ValueError):self.recovery_fixture(lambda m,t,o,j:t['object'].update(sha='e'*40))
+    def test_recovery_rejects_other_run_source(self):
+        with self.assertRaises(ValueError):self.recovery_fixture(lambda m,t,o,j:o.update(head_branch='main'))
+    def test_recovery_requires_both_native_jobs(self):
+        with self.assertRaises(ValueError):self.recovery_fixture(lambda m,t,o,j:j['jobs'][0].update(conclusion='failure'))
+    def test_recovery_rejects_other_repo(self):
+        with self.assertRaises(ValueError):r.check_recovery('Nyan33/other')
+    def test_git_archive_encoding_preserves_binary_sources(self):
+        import subprocess
+        work=self.root/'git-fixture';work.mkdir()
+        (work/'script.py').write_bytes(b'line one\nline two\n')
+        (work/'image.bin').write_bytes(b'\x00\x01\r\n\xff\x00')
+        subprocess.run(['git','init','-q',str(work)],check=True)
+        subprocess.run(['git','add','.'],cwd=work,check=True)
+        subprocess.run(['git','-c','user.name=Fixture','-c','user.email=fixture@example.invalid','commit','-qm','fixture'],cwd=work,check=True)
+        canonical=r.tracked_source(work);windows=r.tracked_source(work,windows=True)
+        self.assertEqual(canonical['script.py'],b'line one\nline two\n')
+        self.assertEqual(windows['script.py'],b'line one\r\nline two\r\n')
+        self.assertEqual(windows['image.bin'],canonical['image.bin'])
 if __name__=='__main__':unittest.main()

@@ -122,8 +122,9 @@ def validate_assets(directory,repo,commit,tag):
     need({p.name for p in files}==expected,'unexpected artifact file')
     return out
 
-def tracked_source(checkout,paths=()):
-    raw=subprocess.check_output(['git','archive','HEAD',*paths],cwd=checkout)
+def tracked_source(checkout,paths=(),windows=False):
+    # Match the exact, known Git archive encoding used by the build platform.
+    raw=subprocess.check_output(['git','-c','core.autocrlf='+str(windows).lower(),'archive','HEAD',*paths],cwd=checkout)
     with tarfile.open(fileobj=io.BytesIO(raw)) as archive:
         return {m.name:archive.extractfile(m).read() for m in archive if m.isfile()}
 
@@ -135,9 +136,18 @@ def verify_sources(assets,repo,commit,checkout):
     sdk_head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=sdk).decode().strip()
     paths=('native','LICENSE','engine.cpp','engine.hpp','automation.cpp','automation.hpp','project.cpp','project.hpp') if legacy else ()
     prefix='Source/'+('ayaori-native-sdk/' if legacy else 'ayaori-plugin-sdk/')
-    expected={'Source/'+repo+'/'+n:v for n,v in tracked_source(checkout).items()}
-    expected.update({prefix+n:v for n,v in tracked_source(sdk,paths).items()})
+    canonical={'Source/'+repo+'/'+n:v for n,v in tracked_source(checkout).items()}
+    canonical.update({prefix+n:v for n,v in tracked_source(sdk,paths).items()})
     for asset in assets:
+        windows=asset['target']=='windows-x86_64'
+        expected={'Source/'+repo+'/'+n:v for n,v in tracked_source(checkout,windows=windows).items()}
+        expected.update({prefix+n:v for n,v in tracked_source(sdk,paths,windows=windows).items()})
+        need(set(expected)==set(canonical),'source encoding changed file set')
+        for name,data in expected.items():
+            if data!=canonical[name]:
+                need(windows and b'\0' not in data and data.replace(b'\r\n',b'\n')==canonical[name],
+                     'non-CRLF source transformation: '+name)
+                data.decode('utf-8')  # Binary sources may never take a text conversion path.
         with zipfile.ZipFile(asset['path']) as z:
             meta=json.loads(z.read('BUILD.json'),object_pairs_hook=pairs)
             need(meta['sdk_commit']==sdk_head and meta['sdk_repository']==('Nyan33/ayaori' if legacy else 'Nyan33/ayaori-plugin-sdk'),'SDK source commit mismatch')
@@ -153,14 +163,50 @@ def gh(*args,check=True):
 
 def api(path): return json.loads(gh('api',path).stdout)
 
-def publish(repo_full,tag,commit,assets):
+# One-off, reviewed recovery of the original immutable v1.0.0 builds only.
+RECOVERY={
+ 'Nyan33/ayaori-nessie':('e19025a3f5084188ba6291501f4ea4d3ae62e58a','49059909655'),
+ 'Nyan33/ayaori-ginny':('dcf795943e98b005a8eca41384b8530d8eb2118c','49059914746'),
+ 'Nyan33/ayaori-noref':('1a788896092beef2273a2ead111e137abf1bc87a','49060000880'),
+}
+
+def resolve_tag(repo,tag):
+    ref=api('repos/'+repo+'/git/ref/tags/'+tag)['object']
+    for _ in range(4):
+        if ref['type']=='commit': break
+        need(ref['type']=='tag','tag does not resolve to a commit')
+        ref=api('repos/'+repo+'/git/tags/'+ref['sha'])['object']
+    need(ref['type']=='commit','unresolved tag')
+    return ref['sha']
+
+def check_recovery(repo):
+    need(repo in RECOVERY,'repository not approved for recovery')
+    need(os.getenv('GITHUB_ACTIONS')=='true' and os.getenv('GITHUB_EVENT_NAME')=='push' and
+         os.getenv('GITHUB_REF')=='refs/heads/release-recovery/v1.0.0','manual recovery branch only')
+    current=os.getenv('GITHUB_SHA','')
+    need(re.fullmatch(r'[0-9a-f]{40}',current),'exact recovery commit required')
+    main=api('repos/'+repo+'/git/ref/heads/main')['object']
+    need(main['type']=='commit' and main['sha']==current,'recovery branch must be exactly trusted main')
+    checkout=Path(__file__).resolve().parents[2]
+    head=subprocess.check_output(['git','rev-parse','HEAD'],cwd=checkout).decode().strip()
+    need(head==current,'recovery code checkout mismatch')
+    commit,run=RECOVERY[repo]
+    need(resolve_tag(repo,'v1.0.0')==commit,'original v1.0.0 tag changed')
+    original=api('repos/'+repo+'/actions/runs/'+run)
+    need(original['head_sha']==commit and original['head_branch']=='v1.0.0' and
+         original['event']=='push' and original['status']=='completed' and
+         original['path']=='.github/workflows/build.yml','wrong original tag build')
+    jobs=api('repos/'+repo+'/actions/runs/'+run+'/jobs?filter=latest&per_page=100')['jobs']
+    for target in TARGETS:
+        matching=[j for j in jobs if j['name']==target]
+        need(len(matching)==1 and matching[0]['status']=='completed' and matching[0]['conclusion']=='success',
+             'original native platform build was not successful')
+    return commit,run
+
+def publish(repo_full,tag,commit,assets,guard=None):
     def check_remote_tag():
-        ref=api('repos/'+repo_full+'/git/ref/tags/'+tag)['object']
-        for _ in range(4):
-            if ref['type']=='commit': break
-            need(ref['type']=='tag','tag does not resolve to a commit')
-            ref=api('repos/'+repo_full+'/git/tags/'+ref['sha'])['object']
-        need(ref['type']=='commit' and ref['sha']==commit,'remote tag changed or targets another commit')
+        need(resolve_tag(repo_full,tag)==commit,'remote tag changed or targets another commit')
+        if guard: guard()
     check_remote_tag()
     all_files=[]
     for asset in assets:
@@ -210,11 +256,18 @@ def main():
     p.add_argument('--repository',default=os.getenv('GITHUB_REPOSITORY',''))
     p.add_argument('--commit',default=os.getenv('GITHUB_SHA',''))
     p.add_argument('--tag',default=os.getenv('GITHUB_REF_NAME',''))
+    p.add_argument('--recover',action='store_true')
+    p.add_argument('--check-recovery-only',action='store_true')
+    p.add_argument('--source-checkout',type=Path,default=Path(__file__).resolve().parents[2])
     a=p.parse_args();need(a.repository.startswith('Nyan33/'),'unexpected owner')
+    if a.recover or a.check_recovery_only:
+        a.commit,_=check_recovery(a.repository);a.tag='v1.0.0'
+        if a.check_recovery_only:
+            print('Approved original tag build:',a.repository,a.commit);return
     assets=validate_assets(a.artifacts,a.repository.split('/')[1],a.commit,a.tag)
-    verify_sources(assets,a.repository.split('/')[1],a.commit,Path(__file__).resolve().parents[2])
+    verify_sources(assets,a.repository.split('/')[1],a.commit,a.source_checkout)
     if a.verify_only: print(json.dumps(assets,indent=2));return
-    need(os.getenv('GITHUB_EVENT_NAME')=='push' and os.getenv('GITHUB_REF')=='refs/tags/'+a.tag,'tag push only')
+    need(a.recover or (os.getenv('GITHUB_EVENT_NAME')=='push' and os.getenv('GITHUB_REF')=='refs/tags/'+a.tag),'tag push or approved recovery only')
     need(os.getenv('GITHUB_ACTIONS')=='true','publication only in the bounded GitHub Actions job')
-    publish(a.repository,a.tag,a.commit,assets)
+    publish(a.repository,a.tag,a.commit,assets,(lambda:check_recovery(a.repository)) if a.recover else None)
 if __name__=='__main__': main()

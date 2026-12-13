@@ -18,7 +18,7 @@ def git(*args, cwd=ROOT):
 
 def archive_tree(z, checkout, prefix, paths=()):
     # Git-tracked source only: never .git, local data, caches or signing keys.
-    raw = subprocess.check_output(['git','archive','HEAD',*paths], cwd=checkout)
+    raw = subprocess.check_output(['git','-c','core.autocrlf='+str(platform.system()=='Windows').lower(),'archive','HEAD',*paths], cwd=checkout)
     with tarfile.open(fileobj=io.BytesIO(raw)) as t:
         for member in t:
             if member.isfile():
