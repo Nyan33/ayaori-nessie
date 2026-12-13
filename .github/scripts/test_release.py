@@ -101,50 +101,79 @@ class Distribution(unittest.TestCase):
         self.assertEqual(len(r.validate_assets(self.root,'ayaori-nessie',COMMIT,'v1.0.0')),2)
         (self.root/'unexpected.txt').write_text('x')
         with self.assertRaises(ValueError):r.validate_assets(self.root,'ayaori-nessie',COMMIT,'v1.0.0')
-    def test_corrupt_release_never_publishes(self):
-        p,_=self.package();assets=[{'path':str(p),'name':p.name,'size':p.stat().st_size,'sha256':r.sha(p.read_bytes())}]
-        draft={'tag_name':'v1.0.0','draft':True,'assets':[{'name':p.name,'size':p.stat().st_size}, {'name':p.name+'.sha256','size':p.with_name(p.name+'.sha256').stat().st_size}]}
-        calls=[]
-        def api(path):return {'object':{'type':'commit','sha':COMMIT}} if '/git/ref/' in path else draft
-        def gh(*args,**kw):
-            calls.append(args)
-            if args[:4]==('api','--paginate','--slurp','repos/Nyan33/ayaori-nessie/releases?per_page=100'):
-                return type('R',(),{'stdout':json.dumps([[draft]]).encode()})()
-            if args[:2]==('release','download'):
-                out=Path(args[args.index('--dir')+1]);name=args[args.index('--pattern')+1];(out/name).write_bytes(b'corrupt')
-            return type('R',(),{'stdout':b''})()
-        with patch.object(r,'api',api),patch.object(r,'gh',gh):
-            with self.assertRaises(ValueError):r.publish('Nyan33/ayaori-nessie','v1.0.0',COMMIT,assets)
-        self.assertFalse(any(c[:2]==('release','edit') for c in calls))
-    def test_existing_draft_downloads_before_publication(self):
+    def run_publisher_fixture(self,corrupt=False,create=False,published=False,extra=False,private_notes=False,require_existing=False):
         p,_=self.package();assets=[{'path':str(p),'name':p.name,'size':p.stat().st_size,'sha256':r.sha(p.read_bytes())}]
         pinfile=p.with_name(p.name+'.sha256');payloads={p.name:p.read_bytes(),pinfile.name:pinfile.read_bytes()}
-        state={'tag_name':'v1.0.0','draft':True,'html_url':'https://example.test/release','assets':[{'name':n,'size':len(data)} for n,data in payloads.items()]}
-        calls=[]
-        def api(path):return {'object':{'type':'commit','sha':COMMIT}} if '/git/ref/' in path else state.copy()
+        repo='Nyan33/ayaori-nessie';endpoint='repos/'+repo+'/releases/101'
+        state={'id':101,'tag_name':'v1.0.0','name':'v1.0.0','body':r.release_notes(repo,COMMIT),
+               'draft':not published,'url':'https://api.github.com/'+endpoint,
+               'html_url':'https://github.com/'+repo+'/releases/tag/v1.0.0','assets':[]}
+        byid={};calls=[];created=[not create]
+        if private_notes:state['body']='Private owner note; not approved for publication'
+        if not create:
+            for i,(name,raw) in enumerate(payloads.items(),201):
+                state['assets'].append({'id':i,'name':name,'size':len(raw)});byid[i]=raw
+        if extra:state['assets'].append({'id':999,'name':'unrelated.txt','size':1})
+        def api(path):
+            calls.append(('get',path))
+            if '/releases/tags/' in path:raise AssertionError('Draft lookup by tag is forbidden')
+            if '/git/ref/' in path:return {'object':{'type':'commit','sha':COMMIT}}
+            if path==endpoint:return state.copy()
+            raise AssertionError(path)
         def gh(*args,**kw):
-            calls.append(args)
+            calls.append(('gh',*args))
             if args[:2]==('api','--paginate'):
-                return type('R',(),{'stdout':json.dumps([[state]]).encode()})()
-            if args[:2]==('release','download'):
-                out=Path(args[args.index('--dir')+1]);name=args[args.index('--pattern')+1];(out/name).write_bytes(payloads[name])
-            if args[:2]==('release','edit'):state['draft']=False
-            return type('R',(),{'stdout':b''})()
-        with patch.object(r,'api',api),patch.object(r,'gh',gh):r.publish('Nyan33/ayaori-nessie','v1.0.0',COMMIT,assets)
+                return type('R',(),{'stdout':json.dumps([[state] if created[0] else []]).encode()})()
+            if '--method' in args and args[args.index('--method')+1]=='POST':
+                path=Path(args[args.index('--input')+1]);raw=path.read_bytes();i=201+len(state['assets'])
+                item={'id':i,'name':path.name,'size':len(raw)};state['assets'].append(item);byid[i]=raw
+                return type('R',(),{'stdout':json.dumps(item).encode()})()
+            if args[:1]==('api',) and '/releases/assets/' in str(args[-1]):
+                i=int(str(args[-1]).rsplit('/',1)[1]);raw=b'corrupt' if corrupt else byid[i]
+                return type('R',(),{'stdout':raw})()
+            raise AssertionError(args)
+        def write(path,method,body):
+            calls.append(('write',method,path,body))
+            if method=='POST':created[0]=True;state.update(body)
+            elif method=='PATCH':self.assertEqual(path,endpoint);state['draft']=body['draft']
+            else:raise AssertionError(method)
+            return state.copy()
+        with patch.object(r,'api',api),patch.object(r,'gh',gh),patch.object(r,'api_write',write):
+            if corrupt or extra or private_notes or (create and require_existing):
+                with self.assertRaises(ValueError):r.publish(repo,'v1.0.0',COMMIT,assets,require_existing=require_existing)
+            else:r.publish(repo,'v1.0.0',COMMIT,assets,require_existing=require_existing)
+        return calls,state
+    def test_corrupt_release_never_publishes(self):
+        calls,state=self.run_publisher_fixture(corrupt=True)
+        self.assertTrue(state['draft']);self.assertFalse(any(c[:2]==('write','PATCH') for c in calls))
+    def test_existing_draft_downloads_before_publication(self):
+        calls,state=self.run_publisher_fixture()
         self.assertFalse(state['draft'])
-        self.assertEqual(len([c for c in calls if c[:2]==('release','download')]),2)
-        self.assertLess(max(i for i,c in enumerate(calls) if c[:2]==('release','download')),next(i for i,c in enumerate(calls) if c[:2]==('release','edit')))
+        self.assertFalse(any(c[:2]==('write','POST') for c in calls),'exact draft must be reused')
+        downloads=[i for i,c in enumerate(calls) if c[:2]==('gh','api') and '/releases/assets/' in str(c[-1])]
+        self.assertEqual(len(downloads),2)
+        self.assertLess(max(downloads),next(i for i,c in enumerate(calls) if c[:2]==('write','PATCH')))
+    def test_created_draft_uses_returned_id(self):
+        calls,state=self.run_publisher_fixture(create=True)
+        self.assertFalse(state['draft'])
+        self.assertEqual(len([c for c in calls if c[:2]==('write','POST')]),1)
+        self.assertTrue(any(c==('get','repos/Nyan33/ayaori-nessie/releases/101') for c in calls))
+    def test_missing_recovery_draft_never_creates_another(self):
+        calls,state=self.run_publisher_fixture(create=True,require_existing=True)
+        self.assertTrue(state['draft']);self.assertFalse(any(c[0]=='write' for c in calls))
+    def test_published_exact_assets_are_idempotent(self):
+        calls,state=self.run_publisher_fixture(published=True)
+        self.assertFalse(state['draft']);self.assertFalse(any(c[0]=='write' for c in calls))
+    def test_unrelated_release_assets_never_mutate(self):
+        calls,state=self.run_publisher_fixture(extra=True)
+        self.assertTrue(state['draft']);self.assertFalse(any(c[0]=='write' for c in calls))
+    def test_private_draft_notes_never_publish(self):
+        calls,state=self.run_publisher_fixture(private_notes=True)
+        self.assertTrue(state['draft']);self.assertFalse(any(c[0]=='write' for c in calls))
     def test_wrong_remote_tag_never_mutates(self):
         with patch.object(r,'api',return_value={'object':{'type':'commit','sha':'c'*40}}),patch.object(r,'gh') as gh:
             with self.assertRaises(ValueError):r.publish('Nyan33/ayaori-nessie','v1.0.0',COMMIT,[])
             gh.assert_not_called()
-    def test_unrelated_release_assets_never_mutate(self):
-        state={'tag_name':'v1.0.0','draft':True,'assets':[{'name':'user-file.txt','size':1}]}
-        def api(path):return {'object':{'type':'commit','sha':COMMIT}} if '/git/ref/' in path else state
-        def gh(*args,**kw):return type('R',(),{'stdout':json.dumps([[state]]).encode()})()
-        with patch.object(r,'api',api),patch.object(r,'gh',side_effect=gh) as call:
-            with self.assertRaises(ValueError):r.publish('Nyan33/ayaori-nessie','v1.0.0',COMMIT,[])
-        self.assertFalse(any(c.args[:1]==('release',) for c in call.call_args_list))
     def recovery_fixture(self,change=None):
         repo='Nyan33/ayaori-nessie';commit,run=r.RECOVERY[repo];current='d'*40
         main={'object':{'type':'commit','sha':current}}

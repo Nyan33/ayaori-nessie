@@ -156,9 +156,10 @@ def verify_sources(assets,repo,commit,checkout):
             for name,data in expected.items():
                 need(z.read(name)==data,'corresponding source bytes mismatch: '+name)
 
-def gh(*args,check=True):
-    result=subprocess.run(['gh',*map(str,args)],capture_output=True,check=check)
-    if check and result.stderr: print(result.stderr.decode(errors='replace'),end='')
+def gh(*args,check=True,input_data=None):
+    result=subprocess.run(['gh',*map(str,args)],capture_output=True,input=input_data)
+    if result.stderr: print(result.stderr.decode(errors='replace'),end='')
+    if check: result.check_returncode()
     return result
 
 def api(path): return json.loads(gh('api',path).stdout)
@@ -203,7 +204,20 @@ def check_recovery(repo):
              'original native platform build was not successful')
     return commit,run
 
-def publish(repo_full,tag,commit,assets,guard=None):
+def release_notes(repo,commit):
+    notes=('Native .ayplug plug-in packages for Windows x86-64 and Linux x86-64.\n\n'
+      'Extract the ZIP and keep the .ayplug folder intact. These are native Ayaori modules, not VST2/VST3. '
+      'Each platform ZIP includes its module, manifest, trust pin, matching sources and license notices. '
+      'A SHA-256 checksum detects corruption, not an independent signature.\n\n'
+      'NoRef assets contain the native bank player, not a prebuilt recording editor.\n\n'
+      'Source commit: '+commit+'\n')
+    if repo!='Nyan33/ayaori-noref':notes=notes.replace('NoRef assets contain the native bank player, not a prebuilt recording editor.\n\n','')
+    return notes
+
+def api_write(path,method,payload):
+    return json.loads(gh('api','--method',method,path,'--input','-',input_data=json.dumps(payload).encode()).stdout)
+
+def publish(repo_full,tag,commit,assets,guard=None,require_existing=False):
     def check_remote_tag():
         need(resolve_tag(repo_full,tag)==commit,'remote tag changed or targets another commit')
         if guard: guard()
@@ -212,43 +226,57 @@ def publish(repo_full,tag,commit,assets,guard=None):
     for asset in assets:
         p=Path(asset['path']);all_files.extend([p,p.with_name(p.name+'.sha256')])
     expected={p.name:(p.stat().st_size,sha(p.read_bytes())) for p in all_files}
-    # gh release view failure is not treated as absence: query releases read-only.
     releases=json.loads(gh('api','--paginate','--slurp','repos/'+repo_full+'/releases?per_page=100').stdout)
     existing=[r for page in releases for r in page if r['tag_name']==tag]
-    need(len(existing)<=1,'ambiguous existing release')
-    if not existing:
-        notes=('Native .ayplug plug-in packages for Windows x86-64 and Linux x86-64.\n\n'
-          'Extract the ZIP and keep the .ayplug folder intact. These are native Ayaori modules, not VST2/VST3. '
-          'Each platform ZIP includes its module, manifest, trust pin, matching sources and license notices. '
-          'A SHA-256 checksum detects corruption, not an independent signature.\n\n'
-          'NoRef assets contain the native bank player, not a prebuilt recording editor.\n\n'
-          'Source commit: '+commit+'\n')
-        if repo_full!='Nyan33/ayaori-noref': notes=notes.replace('NoRef assets contain the native bank player, not a prebuilt recording editor.\n\n','')
-        with tempfile.TemporaryDirectory() as work:
-            text=Path(work)/'notes.md';text.write_text(notes)
-            gh('release','create',tag,'--repo',repo_full,'--verify-tag','--draft','--title',tag,'--notes-file',text)
-    release=api('repos/'+repo_full+'/releases/tags/'+tag)
-    need(release['tag_name']==tag,'wrong release tag')
+    need(len(existing)<=1,'ambiguous existing release; do not create another draft')
+    if existing:
+        release_id=existing[0]['id']
+    else:
+        need(not require_existing,'expected recovery draft is missing; owner review required, no new draft created')
+        # Save the created record's numeric identity; unpublished drafts are not
+        # reliably returned by GitHub's published-release-by-tag endpoint.
+        created=api_write('repos/'+repo_full+'/releases','POST',
+            {'tag_name':tag,'target_commitish':commit,'name':tag,'body':release_notes(repo_full,commit),'draft':True})
+        need(created['tag_name']==tag and created['draft'] is True,'unexpected created release')
+        release_id=created['id']
+    need(type(release_id) is int and release_id>0,'invalid release identity')
+    endpoint='repos/'+repo_full+'/releases/'+str(release_id)
+    def record():
+        value=api(endpoint)
+        need(value['id']==release_id and value['tag_name']==tag,'release identity/tag mismatch')
+        need(value['url']=='https://api.github.com/'+endpoint,'release belongs to another repository')
+        need(value['html_url'].startswith('https://github.com/'+repo_full+'/releases/'),'unexpected release URL')
+        return value
+    release=record()
+    if release['draft']:
+        need(release['name']==tag and release['body'].strip()==release_notes(repo_full,commit).strip(),
+             'existing draft notes/title require owner review; refusing publication')
     actual={x['name']:x for x in release['assets']}
+    need(len(actual)==len(release['assets']),'duplicate release asset names')
     need(set(actual)<=set(expected),'existing unrelated release assets; refusing mutation')
     missing=[p for p in all_files if p.name not in actual]
     need(release['draft'] or not missing,'published release is incomplete; refusing mutation')
-    if missing: gh('release','upload',tag,*missing,'--repo',repo_full)
-    release=api('repos/'+repo_full+'/releases/tags/'+tag)
-    actual={x['name']:x for x in release['assets']}
+    for path in missing:
+        content_type='application/zip' if path.name.endswith('.zip') else 'text/plain'
+        url='https://uploads.github.com/repos/'+repo_full+'/releases/'+str(release_id)+'/assets?name='+path.name
+        response=gh('api','--hostname','github.com','--method','POST',url,
+                    '--header','Content-Type: '+content_type,'--input',path)
+        item=json.loads(response.stdout)
+        need(item['name']==path.name and item['size']==path.stat().st_size,'uploaded asset identity mismatch')
+    release=record();actual={x['name']:x for x in release['assets']}
     need(set(actual)==set(expected),'release asset set mismatch')
-    # Download server bytes and verify every asset before changing draft status.
-    with tempfile.TemporaryDirectory() as work:
-        for name,(size,digest) in expected.items():
-            need(actual[name]['size']==size,'server asset size mismatch')
-            gh('release','download',tag,'--repo',repo_full,'--pattern',name,'--dir',work)
-            p=Path(work)/name
-            need(p.stat().st_size==size and sha(p.read_bytes())==digest,'server asset checksum mismatch')
+    for name,(size,digest) in expected.items():
+        item=actual[name]
+        need(type(item['id']) is int and item['id']>0 and item['size']==size,'server asset identity/size mismatch')
+        raw=gh('api','--header','Accept: application/octet-stream',
+               'repos/'+repo_full+'/releases/assets/'+str(item['id'])).stdout
+        need(len(raw)==size and sha(raw)==digest,'server asset checksum mismatch')
     check_remote_tag()
-    if release['draft']: gh('release','edit',tag,'--repo',repo_full,'--draft=false')
-    release=api('repos/'+repo_full+'/releases/tags/'+tag)
-    need(not release['draft'],'release remained a draft')
-    print(json.dumps({'release':release['html_url'],'commit':commit,'assets':assets},indent=2))
+    if release['draft']:
+        updated=api_write(endpoint,'PATCH',{'draft':False})
+        need(updated['id']==release_id and updated['tag_name']==tag and not updated['draft'],'unexpected publication response')
+    release=record();need(not release['draft'],'release remained a draft')
+    print(json.dumps({'release':release['html_url'],'release_id':release_id,'commit':commit,'assets':assets},indent=2))
 
 def main():
     p=argparse.ArgumentParser();p.add_argument('--verify-only',action='store_true')
@@ -269,5 +297,5 @@ def main():
     if a.verify_only: print(json.dumps(assets,indent=2));return
     need(a.recover or (os.getenv('GITHUB_EVENT_NAME')=='push' and os.getenv('GITHUB_REF')=='refs/tags/'+a.tag),'tag push or approved recovery only')
     need(os.getenv('GITHUB_ACTIONS')=='true','publication only in the bounded GitHub Actions job')
-    publish(a.repository,a.tag,a.commit,assets,(lambda:check_recovery(a.repository)) if a.recover else None)
+    publish(a.repository,a.tag,a.commit,assets,(lambda:check_recovery(a.repository)) if a.recover else None,require_existing=a.recover)
 if __name__=='__main__': main()
