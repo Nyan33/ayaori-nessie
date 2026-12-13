@@ -47,6 +47,8 @@ def validate_zip(path,repo,commit,tag,target):
         entries=z.infolist();need(1<=len(entries)<=512,'ZIP entry limit')
         seen=set();total=0
         for item in entries:
+            safe_path(item.orig_filename)
+            need(item.filename==item.orig_filename,'normalized ZIP filename forbidden')
             safe_path(item.filename)
             folded=item.filename.casefold();need(folded not in seen,'case-fold duplicate ZIP entry');seen.add(folded)
             mode=item.external_attr>>16

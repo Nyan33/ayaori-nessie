@@ -33,7 +33,12 @@ def fixture(path,name='Nessie',target='linux-x86_64'):
 
 def write(path,entries,extra=None):
     with zipfile.ZipFile(path,'w',zipfile.ZIP_DEFLATED) as z:
-        for n,b in entries.items():z.writestr(n,b)
+        for n,b in entries.items():
+            info=zipfile.ZipInfo(n)
+            # Keep the deliberately malformed bytes on Windows too: the default
+            # ZipInfo constructor otherwise normalizes OS-native separators.
+            info.filename=n;info.orig_filename=n
+            z.writestr(info,b,compress_type=zipfile.ZIP_DEFLATED)
         if extra:extra(z)
     pin(path)
 
@@ -57,7 +62,7 @@ class Distribution(unittest.TestCase):
         p,d=self.package();d['Nessie.ayplug/Nessie.so']+=b'changed';write(p,d)
         with self.assertRaises(ValueError):self.check(p)
     def test_paths(self):
-        for bad in ['../bad','/absolute','C:/drive','Source/a:stream','Source/CON.txt','Source/a./x','Source/a\\x','Source//x']:
+        for bad in ['../bad','/absolute','C:/drive','Source/a:stream','Source/CON.txt','Source/a./x','Source/a\\x','Source//x','Source/null\x00suffix']:
             p,d=self.package();d[bad]=b'x';write(p,d)
             with self.assertRaises(ValueError,msg=bad):self.check(p)
     def test_case_duplicate(self):
