@@ -16,9 +16,9 @@ def run(*args, **kw):
 def git(*args, cwd=ROOT):
     return subprocess.check_output(['git', *args], cwd=cwd).decode().strip()
 
-def archive_tree(z, checkout, prefix):
+def archive_tree(z, checkout, prefix, paths=()):
     # Git-tracked source only: never .git, local data, caches or signing keys.
-    raw = subprocess.check_output(['git','archive','HEAD'], cwd=checkout)
+    raw = subprocess.check_output(['git','archive','HEAD',*paths], cwd=checkout)
     with tarfile.open(fileobj=io.BytesIO(raw)) as t:
         for member in t:
             if member.isfile():
@@ -52,15 +52,25 @@ def main():
             '-DAyaoriSDK_DIR='+str(install/'lib/cmake/AyaoriSDK'),
             '-DNOREF_EDITOR='+('OFF' if windows else 'ON'),'-DCMAKE_PREFIX_PATH='+str(qt))
     run('cmake','--build',build,'--config','Release','--parallel','3')
-    run('ctest','--test-dir',build,'-C','Release','--output-on-failure','--no-tests=error')
     package=build/(NAME+'.ayplug') if LEGACY else build/'plugin'/(NAME+'.ayplug')
-    manifest=json.loads((package/'manifest.json').read_text())
+    descriptor=package/'manifest.json'
+    manifest=json.loads(descriptor.read_text())
+    # CMake file(WRITE) on Windows may use CRLF. ABI 1's strict loader
+    # requires canonical LF bytes; retain every field and verify before use.
+    raw=descriptor.read_bytes()
+    canonical=(json.dumps(manifest,separators=(',',':'))+'\n').encode()
+    if raw.replace(b'\r\n',b'\n') != canonical:
+        raise SystemExit('Noncanonical package descriptor: '+repr(raw))
+    if raw!=canonical: descriptor.write_bytes(canonical)
+    print('Package descriptor:',repr(descriptor.read_bytes()),flush=True)
+
     module=package/manifest['module']
     actual=hashlib.sha256(module.read_bytes()).hexdigest()
     if manifest['target']!=a.target or manifest['sha256']!=actual:
         raise SystemExit('Target or module digest mismatch')
     if package.with_suffix('.ayplug.sha256').read_text().strip()!=actual:
         raise SystemExit('External build pin mismatch')
+    run('ctest','--test-dir',build,'-C','Release','--output-on-failure','--no-tests=error')
     head=git('rev-parse','HEAD')
     dist=ROOT/'dist'; dist.mkdir(exist_ok=True)
     stem=f'{NAME}-{a.target}-{head[:8]}'
@@ -74,7 +84,9 @@ def main():
         z.write(package.with_suffix('.ayplug.sha256'),NAME+'.ayplug.sha256')
         z.writestr('BUILD.json',json.dumps(metadata,indent=2)+'\n')
         archive_tree(z,ROOT,'Source/'+ROOT.name)
-        archive_tree(z,sdk,'Source/'+('ayaori-native-sdk' if LEGACY else 'ayaori-plugin-sdk'))
+        archive_tree(z,sdk,'Source/'+('ayaori-native-sdk' if LEGACY else 'ayaori-plugin-sdk'),
+            ('native','LICENSE','engine.cpp','engine.hpp','automation.cpp','automation.hpp',
+             'project.cpp','project.hpp') if LEGACY else ())
         z.writestr('INSTALL.txt',
             'Extract the entire archive. Keep the .ayplug directory intact.\n'
             'This is an Ayaori native module, not VST2/VST3. Select a host that supports ABI '+str(manifest['abi'])+'.\n'
