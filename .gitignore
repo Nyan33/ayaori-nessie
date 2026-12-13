@@ -1,1 +1,7 @@
 /build*/
+
+# CI dependency checkouts and distribution output
+/.dependencies/
+/dist/
+
+__pycache__/
