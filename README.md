@@ -11,21 +11,27 @@ required. It is an **AyPlug ABI 1** module, not a VST.
 *Running Qt editor · Linux x86-64, offscreen capture. The loaded Nessie
 module plays Minor coin on Pulse 1. Its four steps loop at 18 steps/s.*
 
-## Compiled downloads
+## Downloads
 
-[Build plug-in packages](https://github.com/Nyan33/ayaori-nessie/actions/workflows/build.yml) builds and tests
-**Nessie.ayplug** on Windows x86-64 and Linux x86-64 for pushes to `main`,
-`v*` tags, pull requests and manual runs. Open a successful run and download
-the artifact for your operating system under **Artifacts** (GitHub sign-in
-may be required). Unzip the artifact, then the platform ZIP inside it.
+Get **Nessie 1.0.0** from [GitHub Releases](https://github.com/Nyan33/ayaori-nessie/releases).
+Choose `Nessie-1.0.0-windows-x86_64.ayplug.zip` or
+`Nessie-1.0.0-linux-x86_64.ayplug.zip`. GitHub accepts files, so the existing
+**Nessie.ayplug directory** is distributed inside a ZIP, not replaced by a
+new plug-in format. Unzip it and keep the whole directory intact.
 
-Keep the entire `Nessie.ayplug` folder together. Each ZIP includes the module,
-manifest, SHA-256 pin, `BUILD.json`, and the matching plug-in and pinned SDK
-source with licenses. This is **not VST2/VST3**. Use an ABI 1 host.
-Linux builds target Ubuntu 24.04 or compatible newer x86-64 systems.
-The checksum detects corruption; it is not an independent trust decision.
-Artifacts expire after 30 days; a version tag can be rebuilt with a manual
-run from that tag. The workflow never creates a GitHub Release automatically.
+Each platform ZIP contains the module, manifest, SHA-256 trust pin,
+`BUILD.json`, matching plug-in and pinned SDK source, and license notices.
+Use an ABI 1 host.
+This is **not VST2/VST3**. No new double-click installer or in-app import is
+claimed. Linux builds target Ubuntu 24.04 or compatible newer x86-64 systems.
+Checksums detect corruption; they are not independent signatures.
+
+[Build plug-in packages](https://github.com/Nyan33/ayaori-nessie/actions/workflows/build.yml)
+builds/tests both platforms on main and PRs. A version-tag push publishes
+a Release only after both jobs pass: assets are validated, uploaded to a
+draft and downloaded again to verify their hashes before publication.
+Old version tags are never moved. Ordinary CI artifacts expire after 30 days;
+Release assets are the intended downloads.
 
 ## Start playing
 

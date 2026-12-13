@@ -3,7 +3,7 @@
 No signing credentials, network publishing or generated model sources are used.
 """
 from pathlib import Path
-import argparse, hashlib, io, json, os, platform, shutil, subprocess, tarfile, zipfile
+import argparse, hashlib, io, json, os, platform, re, shutil, subprocess, tarfile, zipfile
 ROOT = Path(__file__).resolve().parents[2]
 NAME = 'Nessie'
 LEGACY = True
@@ -72,10 +72,11 @@ def main():
         raise SystemExit('External build pin mismatch')
     run('ctest','--test-dir',build,'-C','Release','--output-on-failure','--no-tests=error')
     head=git('rev-parse','HEAD')
-    dist=ROOT/'dist'; dist.mkdir(exist_ok=True)
-    stem=f'{NAME}-{a.target}-{head[:8]}'
+    version=re.search(r'project\('+re.escape(NAME)+r' VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES',(ROOT/'CMakeLists.txt').read_text()).group(1)
+    dist=ROOT/'dist'/head; dist.mkdir(parents=True,exist_ok=True)
+    stem=f'{NAME}-{version}-{a.target}.ayplug'
     output=dist/(stem+'.zip')
-    metadata={'plugin':NAME,'commit':head,'sdk_repository':SDK_REPO,
+    metadata={'plugin':NAME,'plugin_version':version,'commit':head,'sdk_repository':SDK_REPO,
               'sdk_commit':SDK_REV,'target':a.target,'module_sha256':actual,
               'abi':manifest['abi'],'tests':'passed'}
     with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as z:
