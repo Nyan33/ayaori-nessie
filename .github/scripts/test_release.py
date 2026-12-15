@@ -114,6 +114,81 @@ class Distribution(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.0',target)
 
+    def source_free(self,target):
+        path,old=self.nessie22(target)
+        source='Source/ayaori-nessie/'
+        checkout=self.root
+        canonical={key.removeprefix(source):value for key,value in old.items() if key.startswith(source)}
+        data={key:value for key,value in old.items() if not key.startswith('Source/')}
+        meta=json.loads(data['BUILD.json'])
+        meta['package_layout']=r.BINARY_LAYOUT
+        meta['plugin_version']='1.1.1'
+        data['BUILD.json']=json.dumps(meta).encode()
+        root='Nessie.ayplug/'
+        manifest=json.loads(data[root+'manifest.json'])
+        manifest['version']='1.1.1'
+        data[root+'manifest.json']=json.dumps(manifest).encode()
+        canonical['CMakeLists.txt']=b'project(Nessie VERSION 1.1.1 LANGUAGES C CXX)'
+        data[root+'SOURCE.txt']=r.source_notice('ayaori-nessie',COMMIT)
+        path=self.root/f'Nessie-1.1.1-{target}.ayplug.zip'
+        return path,data,canonical
+
+    def test_source_free_exact_version_source_and_installed_notices(self):
+        for target in r.TARGETS:
+            path,data,canonical=self.source_free(target)
+            write(path,data)
+            with self.assertRaises(ValueError):
+                r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.1',target)
+            with patch.object(r,'tracked_source',return_value=canonical), \
+                 patch.object(r.subprocess,'check_output',return_value=(COMMIT+'\n').encode()):
+                got=r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.1',target,self.root)
+                self.assertEqual(got['layout'],r.BINARY_LAYOUT)
+                with zipfile.ZipFile(path) as z:
+                    self.assertFalse(any(n.startswith('Source/') for n in z.namelist()))
+                    self.assertIn('Nessie.ayplug/LICENSE',z.namelist())
+                    self.assertIn('Nessie.ayplug/NOTICE',z.namelist())
+                    self.assertEqual(z.read('Nessie.ayplug/SOURCE.txt'),r.source_notice('ayaori-nessie',COMMIT))
+                for key in ('Nessie.ayplug/SOURCE.txt','Nessie.ayplug/NOTICE','Source/CMakeLists.txt',
+                            'Nessie.ayplug/private.blend','Nessie-source.zip'):
+                    bad=dict(data);bad[key]=b'Wrong or unwanted'
+                    write(path,bad)
+                    with self.assertRaises(ValueError,msg=key):
+                        r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.1',target,self.root)
+            # A future build cannot remove its layout marker to smuggle in legacy Source/.
+            legacy=dict(data)
+            meta=json.loads(legacy['BUILD.json'])
+            del meta['package_layout']
+            legacy['BUILD.json']=json.dumps(meta).encode()
+            del legacy['Nessie.ayplug/SOURCE.txt']
+            legacy.update({'Source/ayaori-nessie/'+k:v for k,v in canonical.items()})
+            write(path,legacy)
+            with self.assertRaisesRegex(ValueError,'future packages must not embed sources'):
+                r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.1',target)
+            write(path,data)
+            with patch.object(r.subprocess,'check_output',return_value=b'b'*40):
+                with self.assertRaises(ValueError):
+                    r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.1',target,self.root)
+
+    def test_no_binary_repack_publication_at_historical_tag(self):
+        for version in ('v1.0.0','v1.1.0'):
+            with patch.object(r,'resolve_tag',side_effect=AssertionError('no network access')):
+                with self.assertRaisesRegex(ValueError,'new version'):
+                    r.publish('Nyan33/ayaori-nessie',version,COMMIT,[{'layout':r.BINARY_LAYOUT}])
+        notes=r.release_notes('Nyan33/ayaori-nessie',COMMIT,True)
+        self.assertIn(r.source_url('ayaori-nessie',COMMIT),notes)
+        self.assertNotIn('matching sources and license notices',notes)
+
+    def test_manual_historical_dispatch_rejects_repack_before_any_tag_access(self):
+        args=['release.py','--dispatch','--repository','Nyan33/ayaori-nessie',
+              '--tag','v1.1.0','--commit',COMMIT]
+        with patch('sys.argv',args), patch.dict(r.os.environ,{'GITHUB_ACTIONS':'true'}), \
+             patch.object(r,'validate_assets',return_value=[{'layout':r.BINARY_LAYOUT}]), \
+             patch.object(r,'verify_sources'), \
+             patch.object(r,'api',side_effect=AssertionError('no tag read should occur')), \
+             patch.object(r,'api_write',side_effect=AssertionError('no tag write should occur')):
+            with self.assertRaisesRegex(ValueError,'new version'):
+                r.main()
+
     def test_outer_digest(self):
         p,_=self.package();p.write_bytes(p.read_bytes()+b'x')
         with self.assertRaises(ValueError):self.check(p)

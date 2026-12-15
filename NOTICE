@@ -22,3 +22,9 @@ They are an unmodified source subset of the Ayaori Plugin SDK 2.2 candidate
 (Nyan33/ayaori-plugin-sdk), GPL-3.0-only; see LICENSES/GPL-3.0-only.txt.
 No network fetch or moving branch is required to build. The exact bundled
 SDK tree hash is recorded in BUILD.json with every packaged build.
+
+Corresponding Source for a binary release is the GitHub Source code
+archive for that exact tag, including sdk/vendor and the build scripts.
+New binary packages contain SOURCE.txt with a direct archive link to
+the exact build commit. Do not substitute the moving main branch:
+https://github.com/Nyan33/ayaori-nessie/releases

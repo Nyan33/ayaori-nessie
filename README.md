@@ -28,7 +28,7 @@ SDK 2.2 editor-state extension is required for full patch editing.
    Approving just the processor gives you the host's generic controls.
 
 SHA-256 checks can detect a changed file; they do not prove who published it.
-The ZIP contains a build record, corresponding source and license notices.
+The ZIP contains a build record and license notices.
 [The package workflow](https://github.com/Nyan33/ayaori-nessie/actions/workflows/build.yml)
 checks Windows and Linux x86-64 packages separately. A version-tag run can
 publish only after both jobs and the release asset verification succeed.
@@ -158,3 +158,11 @@ A modified version supporting remote interaction over a computer network
 must prominently offer those users access to the corresponding source at
 no charge, including the combined GPLv3 portions as specified in §13. This
 offline instrument has no network interface. AGPL does not forbid sales.
+
+## Corresponding Source
+
+For the existing 1.1.0 release, download the [matching source](https://github.com/Nyan33/ayaori-nessie/archive/c797b877817fca3785b320d97be2904d11f4d7d7.zip),
+including build scripts and the exact vendored SDK. For later releases,
+use **Source code** on that release page, or the exact commit URL from
+SOURCE.txt inside the installed bundle. Future platform ZIPs contain
+runtime files and license notices only. Historical downloads are unchanged.

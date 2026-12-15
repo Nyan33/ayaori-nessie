@@ -66,7 +66,7 @@ jobs:
         run: python .github/scripts/build.py --target ${{ matrix.target }}
         env:
           QT_PREFIX: ${{ steps.qt.outputs.qt-root-dir }}
-      - name: Upload compiled plug-in and matching source
+      - name: Upload verified runtime ZIP and SHA-256
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: Nessie-${{ matrix.target }}-${{ github.sha }}

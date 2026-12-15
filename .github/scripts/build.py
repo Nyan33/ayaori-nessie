@@ -11,7 +11,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from release import tracked_source, validate_zip, verify_sources
+from release import BINARY_LAYOUT, source_notice, validate_zip, verify_sources
 
 ROOT = Path(__file__).resolve().parents[2]
 NAME = "Nessie"
@@ -63,7 +63,7 @@ def main():
                 "sdk_repository": "Nyan33/ayaori-plugin-sdk",
                 "sdk_tree": git("rev-parse", "HEAD:sdk/vendor"),
                 "target": target, "module_sha256": manifest["sha256"],
-                "abi": manifest["abi"], "tests": "passed"}
+                "abi": manifest["abi"], "tests": "passed", "package_layout": BINARY_LAYOUT}
     dist = ROOT / "dist" / head
     dist.mkdir(parents=True, exist_ok=True)
     output = dist / f"{NAME}-{version}-{target}.ayplug.zip"
@@ -73,19 +73,18 @@ def main():
                 z.write(path, path.relative_to(bin_dir))
         z.write(package.with_suffix(".ayplug.sha256"), NAME + ".ayplug.sha256")
         z.writestr("BUILD.json", json.dumps(metadata, indent=2) + "\n")
-        for path, data in tracked_source(ROOT, windows=windows).items():
-            z.writestr("Source/" + REPO + "/" + path, data)
+        z.writestr(NAME + ".ayplug/SOURCE.txt", source_notice(REPO, head))
         z.writestr("INSTALL.txt",
             "Extract the ZIP. Keep Nessie.ayplug intact. Add its parent folder in Ayaori Studio.\n"
             "Choose Nessie in Add Instrument. Trust the processor and editor separately only\n"
             "after checking provenance. Studio supplies Qt; no other application is needed.\n"
             "Use a matching ABI 2 Studio build with the SDK 2.2 editor-state extension\n"
             "for full patch editing. This is not a VST2/VST3 or an ABI 1 module.\n"
-            "Exact corresponding source, SDK headers and license notices are in Source/.\n")
+            "See the bundled SOURCE.txt and the release page for the exact corresponding source.\n")
     output.with_name(output.name + ".sha256").write_text(
         hashlib.sha256(output.read_bytes()).hexdigest() + "  " + output.name + "\n")
     # This job has no publish secret. The separate release job never opens a DLL.
-    asset = validate_zip(output, REPO, head, "v" + version, target)
+    asset = validate_zip(output, REPO, head, "v" + version, target, ROOT)
     verify_sources([asset], REPO, head, ROOT)
     with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(output) as z:
         z.extractall(temp)
