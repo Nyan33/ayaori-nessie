@@ -354,6 +354,7 @@ def main():
     p.add_argument('--repository',default=os.getenv('GITHUB_REPOSITORY',''))
     p.add_argument('--commit',default=os.getenv('GITHUB_SHA',''))
     p.add_argument('--tag',default=os.getenv('GITHUB_REF_NAME',''))
+    p.add_argument('--dispatch',action='store_true')
     p.add_argument('--recover',action='store_true')
     p.add_argument('--check-recovery-only',action='store_true')
     p.add_argument('--source-checkout',type=Path,default=Path(__file__).resolve().parents[2])
@@ -365,7 +366,21 @@ def main():
     assets=validate_assets(a.artifacts,a.repository.split('/')[1],a.commit,a.tag)
     verify_sources(assets,a.repository.split('/')[1],a.commit,a.source_checkout)
     if a.verify_only: print(json.dumps(assets,indent=2));return
-    need(a.recover or (os.getenv('GITHUB_EVENT_NAME')=='push' and os.getenv('GITHUB_REF')=='refs/tags/'+a.tag),'tag push or approved recovery only')
     need(os.getenv('GITHUB_ACTIONS')=='true','publication only in the bounded GitHub Actions job')
+    if a.dispatch:
+        need(not a.recover and a.repository=='Nyan33/ayaori-nessie' and a.tag=='v1.1.0' and
+             os.getenv('GITHUB_REPOSITORY')==a.repository and
+             os.getenv('GITHUB_EVENT_NAME')=='workflow_dispatch' and os.getenv('GITHUB_REF')=='refs/heads/main' and
+             a.commit==os.getenv('GITHUB_SHA')==os.getenv('NESSIE_RELEASE_COMMIT') and
+             re.fullmatch(r'[0-9a-f]{40}',a.commit), 'exact release dispatch on Nessie main required')
+        current=api('repos/'+a.repository+'/git/ref/heads/main')['object']
+        need(current['type']=='commit' and current['sha']==a.commit,'Nessie main advanced')
+        matches=api('repos/'+a.repository+'/git/matching-refs/tags/'+a.tag)
+        exact=[ref for ref in matches if ref['ref']=='refs/tags/'+a.tag]
+        if not exact:
+            api_write('repos/'+a.repository+'/git/refs','POST',{'ref':'refs/tags/'+a.tag,'sha':a.commit})
+        need(resolve_tag(a.repository,a.tag)==a.commit,'existing tag differs; do not move it')
+    else:
+        need(a.recover or (os.getenv('GITHUB_EVENT_NAME')=='push' and os.getenv('GITHUB_REF')=='refs/tags/'+a.tag),'tag push or approved recovery only')
     publish(a.repository,a.tag,a.commit,assets,(lambda:check_recovery(a.repository)) if a.recover else None,require_existing=a.recover)
 if __name__=='__main__': main()
