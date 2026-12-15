@@ -7,3 +7,18 @@ libraries are distributed with Nessie.
 
 Resources/chassis.jpg (GPL-3.0-only), source:
 https://github.com/Nyan33/ayaori-nessie/tree/eade94dcc78984b2408624f18cc328c776bd60b2/art
+
+The Studio editor is adapted from native/editor/{panel.cpp,panel.hpp,
+hardware.hpp,keyboard.hpp,steps.hpp}, the test harness from native/tests/audio.hpp,
+and src/legacy/aychip.hpp from native/include/aychip.hpp, GPL-3.0-only:
+https://github.com/Nyan33/ayaori/tree/744f7f974b471d0cc4f55874758da1ed91fc5f8f/native
+Resources/Nessie.glb is the same GPL-3.0-only chassis image embedded in a
+self-contained textured faceplate. It includes no game, ROM or firmware.
+The optional editor state declarations are from Ayaori Plugin SDK 2.2
+(GPL-3.0-only), without changes to the ABI 2 processor descriptor.
+
+sdk/vendor includes only the build helpers and headers needed by this plug-in.
+They are an unmodified source subset of the Ayaori Plugin SDK 2.2 candidate
+(Nyan33/ayaori-plugin-sdk), GPL-3.0-only; see LICENSES/GPL-3.0-only.txt.
+No network fetch or moving branch is required to build. The exact bundled
+SDK tree hash is recorded in BUILD.json with every packaged build.

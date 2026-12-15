@@ -1,100 +1,103 @@
 # SPDX-License-Identifier: AGPL-3.0-only
-"""Build the real module, exercise its tests, archive binaries and exact source.
-No signing credentials, network publishing or generated model sources are used.
-"""
+"""Build a native ABI 2 processor, editor and factory bank, then test the exact ZIP."""
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
-import argparse, hashlib, io, json, os, platform, re, shutil, subprocess, tarfile, zipfile
+import platform
+import re
+import subprocess
+import tempfile
+import zipfile
+
+from release import tracked_source, validate_zip, verify_sources
+
 ROOT = Path(__file__).resolve().parents[2]
-NAME = 'Nessie'
-LEGACY = True
-SDK_REV = '744f7f974b471d0cc4f55874758da1ed91fc5f8f'
-SDK_REPO = 'Nyan33/ayaori'
+NAME = "Nessie"
+REPO = "ayaori-nessie"
 
-def run(*args, **kw):
-    subprocess.run([str(x) for x in args], check=True, **kw)
 
-def git(*args, cwd=ROOT):
-    return subprocess.check_output(['git', *args], cwd=cwd).decode().strip()
+def run(*args):
+    subprocess.run([str(x) for x in args], check=True)
 
-def archive_tree(z, checkout, prefix, paths=()):
-    # Git-tracked source only: never .git, local data, caches or signing keys.
-    raw = subprocess.check_output(['git','-c','core.autocrlf='+str(platform.system()=='Windows').lower(),'archive','HEAD',*paths], cwd=checkout)
-    with tarfile.open(fileobj=io.BytesIO(raw)) as t:
-        for member in t:
-            if member.isfile():
-                z.writestr(prefix+'/'+member.name, t.extractfile(member).read())
+
+def git(*args):
+    return subprocess.check_output(["git", *args], cwd=ROOT).decode().strip()
+
 
 def main():
-    p=argparse.ArgumentParser(); p.add_argument('--target', required=True,
-        choices=['linux-x86_64','windows-x86_64']); a=p.parse_args()
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--target", required=True, choices=["linux-x86_64", "windows-x86_64"])
+    target = parser.parse_args().target
+    windows = platform.system() == "Windows"
+    if (platform.system() not in ("Windows", "Linux") or
+            platform.machine().lower() not in ("x86_64", "amd64") or
+            target != ("windows-x86_64" if windows else "linux-x86_64")):
+        raise SystemExit("Native x86-64 build required; no relabelled binaries")
     os.chdir(ROOT)
-    windows=platform.system()=='Windows'
-    expected='windows-x86_64' if windows else 'linux-x86_64'
-    if a.target != expected or platform.machine().lower() not in ('x86_64','amd64'):
-        raise SystemExit('Native x86-64 build required; no relabelled binaries')
-    sdk=ROOT/'.dependencies/sdk'
-    if git('rev-parse','HEAD',cwd=sdk)!=SDK_REV: raise SystemExit('Wrong SDK revision')
-    build=ROOT/'build'; install=ROOT/'.dependencies/sdk-prefix'
-    args=['-A','x64'] if windows else []
-    config=['-DCMAKE_BUILD_TYPE=Release', '-DBUILD_TESTING=ON']
-    # No CRT DLL dependency in the native module. Editor deployment below includes Qt.
-    if windows: config += ['-DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded$<$<CONFIG:Debug>:Debug>']
-    if LEGACY:
-        run('cmake','-S','.', '-B',build,*args,*config, '-DAYAORI_SDK='+str(sdk/'native'))
-    else:
-        run('cmake','-S',sdk,'-B',ROOT/'.dependencies/sdk-build',*args,
-            '-DCMAKE_BUILD_TYPE=Release','-DBUILD_TESTING=OFF','-DAY_BUILD_EXAMPLES=OFF',
-            '-DCMAKE_INSTALL_PREFIX='+str(install))
-        run('cmake','--build',ROOT/'.dependencies/sdk-build','--config','Release','--parallel','3')
-        run('cmake','--install',ROOT/'.dependencies/sdk-build','--config','Release')
-        qt=ROOT/'.dependencies/Qt/6.8.2/gcc_64'
-        run('cmake','-S','.', '-B',build,*args,*config,'-DNOREF_PLUGIN=ON',
-            '-DAyaoriSDK_DIR='+str(install/'lib/cmake/AyaoriSDK'),
-            '-DNOREF_EDITOR='+('OFF' if windows else 'ON'),'-DCMAKE_PREFIX_PATH='+str(qt))
-    run('cmake','--build',build,'--config','Release','--parallel','3')
-    package=build/(NAME+'.ayplug') if LEGACY else build/'plugin'/(NAME+'.ayplug')
-    descriptor=package/'manifest.json'
-    manifest=json.loads(descriptor.read_text())
-    # CMake file(WRITE) on Windows may use CRLF. ABI 1's strict loader
-    # requires canonical LF bytes; retain every field and verify before use.
-    raw=descriptor.read_bytes()
-    canonical=(json.dumps(manifest,separators=(',',':'))+'\n').encode()
-    if raw.replace(b'\r\n',b'\n') != canonical:
-        raise SystemExit('Noncanonical package descriptor: '+repr(raw))
-    if raw!=canonical: descriptor.write_bytes(canonical)
-    print('Package descriptor:',repr(descriptor.read_bytes()),flush=True)
+    head = git("rev-parse", "HEAD")
+    if git("status", "--porcelain", "--untracked-files=normal"):
+        raise SystemExit("Use a clean checkout: corresponding source must match the build")
+    build = ROOT / "build" / head
+    if build.exists():
+        raise SystemExit("Use a fresh build directory: " + str(build))
+    os.environ["QT_QPA_PLATFORM"] = "offscreen"
+    if windows:
+        os.environ.setdefault("QT_QPA_FONTDIR", os.path.join(os.environ["SystemRoot"], "Fonts"))
+    # Match the Studio compiler, runtime and Qt build. Never deploy a second Qt
+    # or a platform plugin into the editor package; Studio owns QApplication.
+    config = ["-G", "Visual Studio 17 2022", "-A", "x64"] if windows else []
+    if os.getenv("QT_PREFIX"):
+        config.append("-DCMAKE_PREFIX_PATH=" + os.environ["QT_PREFIX"])
+    run("cmake", "-S", ".", "-B", build, *config, "-DCMAKE_BUILD_TYPE=Release",
+        "-DNESSIE_EDITOR=ON", "-DBUILD_TESTING=ON")
+    run("cmake", "--build", build, "--config", "Release", "--parallel",
+        os.environ.get("CMAKE_BUILD_PARALLEL_LEVEL", "3"))
+    run("ctest", "--test-dir", build, "-C", "Release", "--output-on-failure", "--no-tests=error")
+    bin_dir = build / "Release" if windows else build
+    package = bin_dir / (NAME + ".ayplug")
+    manifest = json.loads((package / "manifest.json").read_bytes())
+    version = re.search(r"project\(Nessie VERSION (\d+\.\d+\.\d+) LANGUAGES", (ROOT / "CMakeLists.txt").read_text())[1]
+    metadata = {"plugin": NAME, "plugin_version": version, "commit": head,
+                "sdk_repository": "Nyan33/ayaori-plugin-sdk",
+                "sdk_tree": git("rev-parse", "HEAD:sdk/vendor"),
+                "target": target, "module_sha256": manifest["sha256"],
+                "abi": manifest["abi"], "tests": "passed"}
+    dist = ROOT / "dist" / head
+    dist.mkdir(parents=True, exist_ok=True)
+    output = dist / f"{NAME}-{version}-{target}.ayplug.zip"
+    with zipfile.ZipFile(output, "w", zipfile.ZIP_DEFLATED) as z:
+        for path in sorted(package.rglob("*")):
+            if path.is_file():
+                z.write(path, path.relative_to(bin_dir))
+        z.write(package.with_suffix(".ayplug.sha256"), NAME + ".ayplug.sha256")
+        z.writestr("BUILD.json", json.dumps(metadata, indent=2) + "\n")
+        for path, data in tracked_source(ROOT, windows=windows).items():
+            z.writestr("Source/" + REPO + "/" + path, data)
+        z.writestr("INSTALL.txt",
+            "Extract the ZIP. Keep Nessie.ayplug intact. Add its parent folder in Ayaori Studio.\n"
+            "Choose Nessie in Add Instrument. Trust the processor and editor separately only\n"
+            "after checking provenance. Studio supplies Qt; no other application is needed.\n"
+            "Use a matching ABI 2 Studio build with the SDK 2.2 editor-state extension\n"
+            "for full patch editing. This is not a VST2/VST3 or an ABI 1 module.\n"
+            "Exact corresponding source, SDK headers and license notices are in Source/.\n")
+    output.with_name(output.name + ".sha256").write_text(
+        hashlib.sha256(output.read_bytes()).hexdigest() + "  " + output.name + "\n")
+    # This job has no publish secret. The separate release job never opens a DLL.
+    asset = validate_zip(output, REPO, head, "v" + version, target)
+    verify_sources([asset], REPO, head, ROOT)
+    with tempfile.TemporaryDirectory() as temp, zipfile.ZipFile(output) as z:
+        z.extractall(temp)
+        directory = Path(temp) / package.name
+        for program, operand in (("parity", directory / manifest["module"]),
+                                 ("state", directory / manifest["module"]),
+                                 ("voice", directory / manifest["module"]),
+                                 ("factory", directory / manifest["module"]),
+                                 ("test_editor", directory)):
+            run(bin_dir / (program + (".exe" if windows else "")), operand)
+    print(json.dumps(metadata, indent=2))
 
-    module=package/manifest['module']
-    actual=hashlib.sha256(module.read_bytes()).hexdigest()
-    if manifest['target']!=a.target or manifest['sha256']!=actual:
-        raise SystemExit('Target or module digest mismatch')
-    if package.with_suffix('.ayplug.sha256').read_text().strip()!=actual:
-        raise SystemExit('External build pin mismatch')
-    run('ctest','--test-dir',build,'-C','Release','--output-on-failure','--no-tests=error')
-    head=git('rev-parse','HEAD')
-    version=re.search(r'project\('+re.escape(NAME)+r' VERSION ([0-9]+\.[0-9]+\.[0-9]+) LANGUAGES',(ROOT/'CMakeLists.txt').read_text()).group(1)
-    dist=ROOT/'dist'/head; dist.mkdir(parents=True,exist_ok=True)
-    stem=f'{NAME}-{version}-{a.target}.ayplug'
-    output=dist/(stem+'.zip')
-    metadata={'plugin':NAME,'plugin_version':version,'commit':head,'sdk_repository':SDK_REPO,
-              'sdk_commit':SDK_REV,'target':a.target,'module_sha256':actual,
-              'abi':manifest['abi'],'tests':'passed'}
-    with zipfile.ZipFile(output,'w',zipfile.ZIP_DEFLATED) as z:
-        for path in sorted(package.rglob('*')):
-            if path.is_file(): z.write(path,path.relative_to(package.parent))
-        z.write(package.with_suffix('.ayplug.sha256'),NAME+'.ayplug.sha256')
-        z.writestr('BUILD.json',json.dumps(metadata,indent=2)+'\n')
-        archive_tree(z,ROOT,'Source/'+ROOT.name)
-        archive_tree(z,sdk,'Source/'+('ayaori-native-sdk' if LEGACY else 'ayaori-plugin-sdk'),
-            ('native','LICENSE','engine.cpp','engine.hpp','automation.cpp','automation.hpp',
-             'project.cpp','project.hpp') if LEGACY else ())
-        z.writestr('INSTALL.txt',
-            'Extract the entire archive. Keep the .ayplug directory intact.\n'
-            'This is an Ayaori native module, not VST2/VST3. Select a host that supports ABI '+str(manifest['abi'])+'.\n'
-            'Use the SHA-256 pin only after verifying the build source.\n'
-            'Exact corresponding source and license notices are in Source/.\n'
-            'Linux builds target Ubuntu 24.04 x86-64 or compatible newer systems.\n')
-    for path in sorted(dist.glob('*.zip')):
-        (dist/(path.name+'.sha256')).write_text(hashlib.sha256(path.read_bytes()).hexdigest()+'  '+path.name+'\n')
-    print(json.dumps(metadata,indent=2))
-if __name__=='__main__': main()
+
+if __name__ == "__main__":
+    main()

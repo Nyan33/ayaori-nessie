@@ -55,6 +55,65 @@ class Distribution(unittest.TestCase):
         for name in ['Nessie','Ginny','NoRef']:
             for target in r.TARGETS:
                 p,_=self.package(name,target);self.assertEqual(self.check(p,name,target)['target'],target)
+    def nessie22(self, target):
+        path=self.root/f'Nessie-1.1.0-{target}.ayplug.zip'
+        data=fixture(path,'Nessie',target)
+        data={k:v for k,v in data.items() if not k.startswith('Source/ayaori-native-sdk/')}
+        src='Source/ayaori-nessie/'
+        root='Nessie.ayplug/'
+        meta=json.loads(data['BUILD.json'])
+        meta.update(plugin_version='1.1.0',abi=2,sdk_tree=meta.pop('sdk_commit'),sdk_repository='Nyan33/ayaori-plugin-sdk')
+        data['BUILD.json']=json.dumps(meta).encode()
+        data[src+'CMakeLists.txt']=b'project(Nessie VERSION 1.1.0 LANGUAGES C CXX)'
+        manifest=json.loads(data[root+'manifest.json'])
+        manifest.update(abi=2,name='Nessie',vendor='Ayaori',version='1.1.0',role='instrument',inputs=0,outputs=2,midi=True)
+        data[root+'manifest.json']=json.dumps(manifest).encode()
+        editor=manifest['module'].replace('Nessie','NessieEditor')
+        data[root+editor]=data[root+manifest['module']]+b'editor'
+        data[root+'resources/Nessie.glb']=struct.pack('<4sIIII',b'glTF',2,20,0,0)
+        data[src+'Resources/Nessie.glb']=data[root+'resources/Nessie.glb']
+        data[root+'editor.json']=json.dumps({'format':'ayeditor','abi':1,'id':manifest['id'],
+            'backend':'qt6-widgets','processorSha256':manifest['sha256'],'module':editor,
+            'sha256':r.sha(data[root+editor]),'asset':'resources/Nessie.glb',
+            'assetSha256':r.sha(data[root+'resources/Nessie.glb'])}).encode()
+        for p in ['LICENSE','NOTICE']+['LICENSES/'+stem+'.txt' for stem in
+           ['AGPL-3.0-only','GPL-3.0-only','OFL-1.1']]:
+            data[root+p]=data[src+p]=b'fixture'
+        for p in ['src/plugin.cpp','src/v2.hpp','tools/factory.cpp','editor/entry.cpp','editor/panel.cpp',
+                  'src/legacy/aychip.hpp','sdk/vendor/include/ayaori/ayplug_v2.h',
+                  'sdk/vendor/include/ayaori/aypreset.hpp','sdk/vendor/include/ayaori/ay_editor_state_v1.h']:
+            data[src+p]=b'fixture'
+        for i,name in enumerate(r.NESSIE_FACTORY):
+            payload=struct.pack('<4sII',b'NES2',1,i)+bytes(18976)
+            prefix=struct.pack('<4sHHII',b'AYP3',257,0,17,len(payload))+b'org.ayaori.nessie'+payload
+            data[root+'Presets/'+name+'.aypreset']=prefix+r.sha(prefix).encode()
+        write(path,data)
+        return path,data
+
+    def test_native_nessie_sdk22(self):
+        for target in r.TARGETS:
+            path,data=self.nessie22(target)
+            self.assertEqual(r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.0',target)['abi'],2)
+
+    def test_nessie_wrong_package_rejected_even_with_fresh_zip_hash(self):
+        target='linux-x86_64'
+        root='Nessie.ayplug/'
+        first='Presets/'+r.NESSIE_FACTORY[0]+'.aypreset'
+        def wrong_id(b):
+            altered=b[:-64].replace(b'org.ayaori.nessie',b'org.ayaori.otherz')
+            return altered+r.sha(altered).encode()
+        for file,mutate in [('NessieEditor.so',lambda b:b+b'!'),('resources/Nessie.glb',lambda b:b+b'!'),
+                            ('editor.json',lambda b:b.replace(b'processorSha256',b'incorrect')),
+                            ('NOTICE',lambda b:b'wrong'),('extra.so',lambda b:b'wrong'),
+                            (first,wrong_id),(first,lambda b:b[:-64]+b'Z'*64),
+                            (first,lambda b:b'legacy raw patch')]:
+            with self.subTest(file=file):
+                path,data=self.nessie22(target)
+                data[root+file]=mutate(data.get(root+file,b''))
+                write(path,data)
+                with self.assertRaises(ValueError):
+                    r.validate_zip(path,'ayaori-nessie',COMMIT,'v1.1.0',target)
+
     def test_outer_digest(self):
         p,_=self.package();p.write_bytes(p.read_bytes()+b'x')
         with self.assertRaises(ValueError):self.check(p)

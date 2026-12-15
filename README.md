@@ -1,63 +1,68 @@
 <!-- SPDX-License-Identifier: GPL-3.0-only -->
 # Nessie
 
-An Ayaori native instrument for writing with five console sound channels.
-One emulated base APU per instance, not a stereo stack of generic
-oscillators. No ROM, copyrighted sample pack or emulator executable is
-required. It is an **AyPlug ABI 1** module, not a VST.
+A five-voice console instrument for [Ayaori Studio](https://github.com/Nyan33/ayaori).
+Play two pulse channels, triangle, noise and delta samples through one
+emulated base APU per instance. No ROM, emulator, additional application
+or sample library is needed. This is a native **AyPlug ABI 2** instrument,
+not a VST.
 
-![Nessie Qt editor with Pulse 1 and four Minor coin arpeggio steps](docs/images/nessie-steps.webp)
+![Nessie running in Ayaori Studio, editing a pitch sequence](docs/images/nessie-studio-steps.png)
 
-*Running Qt editor · Linux x86-64, offscreen capture. The loaded Nessie
-module plays Minor coin on Pulse 1. Its four steps loop at 18 steps/s.*
+*The Studio editor running on Linux, Qt 6.8.2 offscreen. The console is a
+textured faceplate. The buttons, keyboard, dials and step grid are live controls.*
 
-## Downloads
+## Install
 
-Get **Nessie 1.0.0** from [GitHub Releases](https://github.com/Nyan33/ayaori-nessie/releases).
-Choose `Nessie-1.0.0-windows-x86_64.ayplug.zip` or
-`Nessie-1.0.0-linux-x86_64.ayplug.zip`. GitHub accepts files, so the existing
-**Nessie.ayplug directory** is distributed inside a ZIP, not replaced by a
-new plug-in format. Unzip it and keep the whole directory intact.
+This source tree targets **1.1.0**. Check [Releases](https://github.com/Nyan33/ayaori-nessie/releases)
+for published versions. The historical 1.0.0 download is an **ABI 1** module;
+it does not contain this editor. A matching ABI 2 Studio build with the
+SDK 2.2 editor-state extension is required for full patch editing.
 
-Each platform ZIP contains the module, manifest, SHA-256 trust pin,
-`BUILD.json`, matching plug-in and pinned SDK source, and license notices.
-Use an ABI 1 host.
-This is **not VST2/VST3**. No new double-click installer or in-app import is
-claimed. Linux builds target Ubuntu 24.04 or compatible newer x86-64 systems.
-Checksums detect corruption; they are not independent signatures.
+1. Extract the ZIP for your platform. Keep the **entire** `Nessie.ayplug`
+   directory together, including `editor.json`, `resources` and `Presets`.
+2. Add its parent folder to Studio's plug-in search paths. Scan and choose
+   **Add Instrument → Nessie**.
+3. Verify provenance and approve the processor and editor separately. The
+   processor runs without Qt. The editor uses Studio's matching Qt runtime.
+   Approving just the processor gives you the host's generic controls.
 
-[Build plug-in packages](https://github.com/Nyan33/ayaori-nessie/actions/workflows/build.yml)
-builds/tests both platforms on main and PRs. A version-tag push publishes
-a Release only after both jobs pass: assets are validated, uploaded to a
-draft and downloaded again to verify their hashes before publication.
-Old version tags are never moved. Ordinary CI artifacts expire after 30 days;
-Release assets are the intended downloads.
+SHA-256 checks can detect a changed file; they do not prove who published it.
+The ZIP contains a build record, corresponding source and license notices.
+[The package workflow](https://github.com/Nyan33/ayaori-nessie/actions/workflows/build.yml)
+checks Windows and Linux x86-64 packages separately. A version-tag run can
+publish only after both jobs and the release asset verification succeed.
 
 ## Start playing
 
-Use Ayaori's `experiment/native-plugin-sdk` checkout with `native/`, CMake
-3.20+ and a C++20 compiler. The plug-in has no Qt dependency.
+Draw a note in Piano Roll and switch the console to **Triangle**. New notes
+on MIDI channel 1 now use that voice. Notes already playing still receive
+their own note-offs. Select **Pulse 1 → Minor coin → Steps** to edit the
+arpeggio. The cartridge picker changes the *current voice*, not the whole kit.
 
-```sh
-cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DAYAORI_SDK=/absolute/path/to/ayaori/native
-cmake --build build --config Release
-ctest --test-dir build -C Release --output-on-failure
-```
+| MIDI | Destination |
+|---|---|
+| 1 | Selected console voice (Pulse 1 initially) |
+| 2 | Pulse 2 |
+| 3 | Triangle |
+| 4 | Noise |
+| 5 | DPCM |
+| 6–16 | Unassigned |
 
-Output: `build/Nessie.ayplug/` plus the local build's SHA-256 pin.
-Use the matching desktop host's `ay-studio` with an absolute trusted
-directory and expected binary hash. For complete host and demo commands,
-see `native/README.md` in that checkout. Do not load unknown native code.
-The Qt editor’s slot is a **channel preset picker**, not a ROM slot.
+The **15 factory presets** in `Presets/` load the *whole instrument*,
+including the selected voice, step sequences and four sample slots. Studio
+saves your custom programs separately. All use the shared `.aypreset`
+envelope (AYP3, plug-in ID `org.ayaori.nessie`). These files are made at
+build time. Nessie has no runtime importer for old raw preset files.
 
-| MIDI | Button | Cartridge | What plays |
-|---|---|---|---|
-| 1–2 | Pulse 1 / 2 | 1–5 | Square lead, Reed 25%, Arcade pluck, Minor coin or Dive. Separate duty, hardware envelope, sweep and length counters. |
-| 3 | Triangle | 6–8 | Hollow bass, Octave steps or Short triangle. Fixed DAC steps, no independent volume. |
-| 4 | Noise | 9–11 | Closed hat, Metal spring or Snare fizz. Long / short feedback and 16 period indices. |
-| 5 | DPCM | 12–15 | Kick, lower-rate kick, roll or Four-pad kit. One sample reader shared by four pads. |
+| Button | Cartridge | What plays |
+|---|---|---|
+| Pulse 1 / 2 | 1–5 | Square lead, Reed 25%, Arcade pluck, Minor coin or Dive. Separate duty, hardware envelope, sweep and length counters. |
+| Triangle | 6–8 | Hollow bass, Octave steps or Short triangle. Fixed DAC steps, no independent volume. |
+| Noise | 9–11 | Closed hat, Metal spring or Snare fizz. Long / short feedback and 16 period indices. |
+| DPCM | 12–15 | Kick, lower-rate kick, roll or Four-pad kit. One sample reader shared by four pads. |
 
-Try **Minor coin → Steps**. Pitch values are semitone offsets; level is
+In **Steps**, pitch values are semitone offsets; level is
 0–15 in constant-volume mode. Duty = 0/1/2/3 selects 12.5/25/50/75%.
 The triangle is controlled by its linear and length counters. Hardware
 envelope 0 means off, 1–16 maps to divider 0–15; with it enabled hardware
@@ -74,10 +79,33 @@ key and bit-rate index separately; 16 inherits the channel setting. These
 are raw delta bits, not a WAV file. Factory percussion is generated from
 original deterministic transients. The host preset embeds all four samples.
 
-![Nessie Qt editor showing the four DPCM pad assignments](docs/images/nessie-pads.webp)
+![Nessie DPCM pad assignments inside Studio](docs/images/nessie-studio-dpcm.png)
 
-*Running Qt editor · DPCM → Pads. The four keys trigger one shared sample
-reader. Rate 16 inherits the bit-rate setting above.*
+*DPCM → Pads. The four keys trigger one shared sample reader. Importing
+a custom sample changes the cartridge label to User patch. The sample
+stays inside the patch even if the original file moves.*
+
+## Build and test
+
+Use CMake 3.20+, a C++20 compiler and Qt 6.5+ Widgets and Test (match
+Studio's Qt build; CI uses Qt 6.8.3). On Windows use the VS 2022 x64
+toolchain. The necessary [SDK 2.2](https://github.com/Nyan33/ayaori-plugin-sdk)
+source subset is included in `sdk/vendor`; no separate checkout is needed.
+
+```sh
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build --config Release
+ctest --test-dir build -C Release --output-on-failure
+```
+
+Find `Nessie.ayplug/` and its processor pin under `build/` (or
+`build/Release/` with Visual Studio). Optional configure flags:
+
+- `-DAyaoriSDK_DIR=/prefix/lib/cmake/AyaoriSDK` to use an installed SDK.
+- `-DNESSIE_EDITOR=OFF` for a headless processor build without Qt.
+- `-DNESSIE_V1_MODULE=/absolute/path/to/trusted/1.0.0/Nessie.so` to compare
+  the new instrument with a locally built original through both native APIs.
+  Use the matching DLL on Windows. The reference is test-only.
 
 ## Signal and limits
 
@@ -89,9 +117,8 @@ reader. Rate 16 inherits the bit-rate setting above.*
 - Each CPU tick updates the counters and mixes the **nonlinear** pulse and
   triangle/noise/DPCM DAC branches. Approximate 90 Hz and 440 Hz high-pass
   stages and a 14 kHz low-pass feed identical L/R channels.
-- Direct AY_WRITE events accept $4000–$4013 except $4009 and $400D, plus
-  $4015 and $4017. Unlike the legato driver, raw high-timer writes retain
-  their register side effects. Keep raw and managed voices separate.
+- Raw register writes are covered by internal chip tests. They are **not**
+  a public ABI 2 event. Studio sends musical events and exposed controls.
 - Tests exercise both regions, asymmetric sweep, feedback sequences,
   four-pad memory, sample timing, envelope/length behaviour, frame periods,
   nonlinear interaction, raw register traces and the **loaded** package.
@@ -102,9 +129,8 @@ reader. Rate 16 inherits the bit-rate setting above.*
   not a particular unit's measured transfer curve.
 
 See [the APU code](src/apu.hpp) and [NESdev's APU
-reference](https://www.nesdev.org/wiki/APU). The upstream comparison and
-license notes are in the host's `native/RESEARCH.md`. Not affiliated with
-any console manufacturer.
+reference](https://www.nesdev.org/wiki/APU). See [NOTICE](NOTICE) for provenance.
+Not affiliated with any console manufacturer.
 
 ## License map
 
@@ -113,10 +139,9 @@ everything shipped together. The full texts are in [LICENSES](LICENSES/).
 
 | Material | Terms |
 |---|---|
-| Original `src/`, `tests/` and `CMakeLists.txt`, including the built-in patch definitions and sample-generation routines | AGPL-3.0-only |
-| Artwork and screenshots in `docs/images/` and `Resources/chassis.jpg` | GPL-3.0-only |
-| Original README and other first-party documentation | GPL-3.0-only |
-| Ayaori host, `native/include/ayplug.h` and `aychip.hpp`, build helpers, test helpers, Qt editor and `host/demo.cpp` in the separate SDK | GPL-3.0-only, including the parts compiled into this module |
+| Original `src/`, `tests/` (except the GPL files below), `tools/factory.cpp`, `editor/instrument.hpp`, `CMakeLists.txt`, factory definitions and sample-generation routines | AGPL-3.0-only |
+| Artwork in `Resources/`, screenshots in `docs/images/` and this README | GPL-3.0-only |
+| `src/legacy/aychip.hpp`, `tests/audio.hpp`, `sdk/vendor/` and `editor/` except `instrument.hpp` | GPL-3.0-only, including the parts compiled into this instrument |
 | Noto Sans Display 2.003 Bold and Bold Italic, copyright 2015 Google Inc. | SIL OFL-1.1. No font files embedded or distributed. |
 
 Factory patch code is part of the instrument. A saved `.aypreset` is a data
